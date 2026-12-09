@@ -126,6 +126,7 @@ label.filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;c
 .capture .cap-title{font-weight:700;margin-bottom:6px}
 .capture table{font-size:12px}
 .capture td:nth-child(1),.capture td:nth-child(2){white-space:nowrap}
+body.viewer .chips,body.viewer #mPhotos{pointer-events:none}
 body.viewer #dSave,body.viewer #dSaveCopy,body.viewer #dDelWrap,body.viewer #dPhoto,body.viewer #dPhotoDelWrap,body.viewer #dProgEdit,body.viewer .add,body.viewer #sSave,body.viewer #bImport,body.viewer #bFile,body.viewer #bPaste{display:none!important}
 .roNote{display:none;background:#fff4e5;border:1px solid #f0c58a;color:#7a4a00;border-radius:10px;padding:10px 12px;margin:0 0 12px;font-size:14px}
 body.viewer .roNote{display:block}
@@ -554,7 +555,15 @@ let SYNC={url:"", pin:"", lastOk:0}, OUTBOX={}, syncBusy=false, flushTimer=null,
 try{ Object.assign(SYNC, JSON.parse(localStorage.getItem(SYNC_LS)||"{}")); OUTBOX=JSON.parse(localStorage.getItem(OUT_LS)||"{}")||{}; }catch(e){}
 const online=()=>!!(SYNC.url && SYNC.pin);
 const viewOnly=()=>online() && SYNC.role==="viewer";
-function applyRole(){ document.body.classList.toggle("viewer", viewOnly()); }
+const RO_KEEP=new Set(["dDate","wDate","mMonth","yYear","oUrl","oPin","jPin"]);
+function applyRole(){
+  const ro=viewOnly(); document.body.classList.toggle("viewer", ro);
+  document.querySelectorAll("main input, main textarea, main select").forEach(el=>{
+    if(RO_KEEP.has(el.id)) return;
+    if(ro){ if(!el.dataset.roSet){ el.dataset.roSet="1"; el.dataset.roWas=el.disabled?"1":""; } el.disabled=true; }
+    else if(el.dataset.roSet){ el.disabled=!!el.dataset.roWas; delete el.dataset.roSet; delete el.dataset.roWas; }
+  });
+}
 function saveSyncState(){ try{ localStorage.setItem(SYNC_LS, JSON.stringify(SYNC)); localStorage.setItem(OUT_LS, JSON.stringify(OUTBOX)); }catch(e){} }
 function docKey(kind,key){ return kind==="settings" ? "settings" : ({entry:"d-",week:"w-",month:"m-",year:"y-",photo:"p-"}[kind]||"x-")+key; }
 function markOut(dk){
@@ -1979,6 +1988,7 @@ $("bFile").addEventListener("change", async ()=>{
 
 /* ---------- 전체 ---------- */
 function renderAll(){
+  setTimeout(applyRole,0);
   if(localOK) backupReminder();
   $("appTitle").textContent = S.settings.className+" 보고 도우미";
   if(!draft){ $("dDate").value = $("dDate").value || today(); loadDraft($("dDate").value); }
