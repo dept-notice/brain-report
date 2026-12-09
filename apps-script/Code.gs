@@ -80,7 +80,43 @@ function sheet_(name, header) {
   const ss = SpreadsheetApp.getActive();
   let sh = ss.getSheetByName(name);
   if (!sh) { sh = ss.insertSheet(name); sh.appendRow(header); sh.setFrozenRows(1); }
+  sh.getRange('A:A').setNumberFormat('@');   // 날짜 글자가 날짜 형식으로 바뀌지 않게
   return sh;
+}
+
+// 시트가 날짜로 바꿔 버린 칸도 'yyyy-MM-dd' 글자로 되돌려 읽음
+function keyOf_(v) {
+  if (v instanceof Date) return Utilities.formatDate(v, SpreadsheetApp.getActive().getSpreadsheetTimeZone(), 'yyyy-MM-dd');
+  return String(v == null ? '' : v).trim();
+}
+
+// 'photos'·'일보고' 탭: 날짜로 바뀐 칸을 글자로 고치고, 같은 날짜가 여러 줄이면 최신 1줄만 남김
+function tidy_(sh, tCol, fileCol) {
+  const last = sh.getLastRow();
+  if (last < 2) return;
+  const width = sh.getLastColumn();
+  const rows = sh.getRange(2, 1, last - 1, width).getValues();
+  const best = {}, drop = [];
+  let fixed = false;
+  rows.forEach((r, i) => {
+    const k = keyOf_(r[0]);
+    if (!k) return;
+    if (!(typeof r[0] === 'string')) fixed = true;
+    r[0] = k;
+    const t = tCol ? (Number(r[tCol - 1]) || 0) : i;
+    if (best[k] == null) { best[k] = i; return; }
+    const j = best[k], tj = tCol ? (Number(rows[j][tCol - 1]) || 0) : j;
+    if (t >= tj) { drop.push(j); best[k] = i; } else drop.push(i);
+  });
+  if (!fixed && !drop.length) return;
+  if (fileCol) drop.forEach(i => {
+    const keepId = rows[best[rows[i][0]]][fileCol - 1], id = rows[i][fileCol - 1];
+    if (id && id !== keepId) { try { DriveApp.getFileById(id).setTrashed(true); } catch (e) {} }
+  });
+  const dropSet = {}; drop.forEach(i => dropSet[i] = 1);
+  const keep = rows.filter((r, i) => !dropSet[i] && r[0]);
+  sh.getRange(2, 1, last - 1, width).clearContent();
+  if (keep.length) sh.getRange(2, 1, keep.length, width).setValues(keep);
 }
 
 function rowMap_(sh) {
@@ -88,7 +124,7 @@ function rowMap_(sh) {
   const map = {};
   if (last < 2) return map;
   const keys = sh.getRange(2, 1, last - 1, 1).getValues();
-  keys.forEach((r, i) => { if (r[0]) map[String(r[0])] = i + 2; });
+  keys.forEach((r, i) => { const k = keyOf_(r[0]); if (k) map[k] = i + 2; });
   return map;
 }
 
@@ -98,16 +134,19 @@ function list_() {
   if (sh.getLastRow() > 1) {
     sh.getRange(2, 1, sh.getLastRow() - 1, 3).getValues().forEach(r => {
       if (!r[0]) return;
-      let v = null;
+      let v = null;  // data 탭 키는 'd-…' 형태라 날짜로 바뀌지 않음
       if (r[1] !== '' && r[1] != null) { try { v = JSON.parse(r[1]); } catch (e) { v = null; } }
       docs[String(r[0])] = { v: v, t: Number(r[2]) || 0 };
     });
   }
   const photos = {};
   const ps = sheet_('photos', ['key', 'fileId', 't']);
+  tidy_(ps, 3, 2);
+  tidy_(sheet_('일보고', ['날짜', '트레이너', '프로그램', '진행 내용', '지도자', '지도자 수', '교직원', '교직원 수', '결과·반응', '특이사항', '다음 계획']), 0, 0);
   if (ps.getLastRow() > 1) {
     ps.getRange(2, 1, ps.getLastRow() - 1, 3).getValues().forEach(r => {
-      if (r[0]) photos[String(r[0])] = { has: !!r[1], t: Number(r[2]) || 0 };
+      const k = keyOf_(r[0]);
+      if (k) photos[k] = { has: !!r[1], t: Number(r[2]) || 0 };
     });
   }
   return { ok: true, docs: docs, photos: photos };
