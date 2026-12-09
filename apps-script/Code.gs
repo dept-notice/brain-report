@@ -48,8 +48,8 @@ function doPost(e) {
 function role_(pin) {
   pin = String(pin == null ? '' : pin).trim();
   if (!pin) return '';
+  const v = permSheet_().getRange('B2:B3').getDisplayValues();   // '권한' 탭이 없으면 만듦
   if (pin === String(PIN).trim()) return 'admin';
-  const v = permSheet_().getRange('B2:B3').getDisplayValues();
   const rep = String(v[0][0]).trim(), view = String(v[1][0]).trim();
   if (rep && pin === rep) return 'writer';
   if (view && pin === view) return 'viewer';
