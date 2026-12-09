@@ -29,7 +29,7 @@ main{max-width:720px;margin:0 auto;padding:12px 12px 80px}
 .card h2{font-size:15px;margin:0 0 10px}
 .card h3{font-size:13px;margin:14px 0 6px;color:var(--sub);font-weight:600}
 label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px;font-weight:600}
-input[type=text],input[type=number],input[type=date],input[type=month],textarea{
+input[type=text],input[type=password],input[type=number],input[type=date],input[type=month],textarea{
   width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
 textarea{min-height:72px;resize:vertical}
 .row{display:flex;gap:10px}.row>*{flex:1}
@@ -378,6 +378,18 @@ label.filebtn input{position:absolute;inset:0;width:100%;height:100%;opacity:0;c
     </ol>
   </div>
   <div class="card">
+    <h2>온라인 저장 (전용 구글 계정)</h2>
+    <p class="hint" style="margin-top:0">연결하면 입력할 때마다 자동으로 서버에 올라가고, 어느 기기에서 열어도 같은 기록과 사진이 보입니다. 다음 보고자에게는 이 링크와 서버 주소·PIN만 알려 주면 됩니다.</p>
+    <label for="oUrl">서버 주소 (Apps Script 웹 앱 URL)</label>
+    <input type="text" id="oUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <label for="oPin">PIN</label>
+    <input type="password" id="oPin" autocomplete="off">
+    <div class="btns"><button class="btn" id="oConnect">연결하기</button><button class="btn ghost" id="oSync">지금 동기화</button></div>
+    <div class="btns" style="margin-top:6px"><button class="btn small danger" id="oOff">연결 끊기</button></div>
+    <p class="hint" id="oMsg"></p>
+    <p class="hint" id="oLast"></p>
+  </div>
+  <div class="card">
     <h2>기본 정보</h2>
     <label for="sClass">클래스 이름</label><input type="text" id="sClass">
     <div class="row">
@@ -441,16 +453,16 @@ const today = () => iso(new Date());
 const S = {
   settings: { className:"천안 브레인명상클래스", reporter:"", goal:7, slogan:"",
               programs:["차크라 체조","아로마 활용","찜질팩"], existing:[], leaders:[], showNewNames:false },
-  entries:{}, weeks:{}, months:{}, years:{}, photos:{}
+  entries:{}, weeks:{}, months:{}, years:{}, photos:{}, meta:{}
 };
 
 /* ---------- 저장소 (이 기기 브라우저) ---------- */
 const LS_KEY = "bmc-report-v1";
 function lsSave(){
-  try{ localStorage.setItem(LS_KEY, JSON.stringify({settings:S.settings, entries:S.entries, weeks:S.weeks, months:S.months, years:S.years, lastBackup:S.lastBackup||""})); return true; }
+  try{ localStorage.setItem(LS_KEY, JSON.stringify({settings:S.settings, entries:S.entries, weeks:S.weeks, months:S.months, years:S.years, meta:S.meta, lastBackup:S.lastBackup||""})); return true; }
   catch(e){ toast("저장 공간이 부족합니다. 백업 파일을 저장해 주세요."); return false; }
 }
-function lsLoad(){ try{ const t = localStorage.getItem(LS_KEY); if(t){ const o=JSON.parse(t); apply(o); S.lastBackup=o.lastBackup||""; } }catch(e){} }
+function lsLoad(){ try{ const t = localStorage.getItem(LS_KEY); if(t){ const o=JSON.parse(t); apply(o); S.lastBackup=o.lastBackup||""; S.meta=o.meta||{}; } }catch(e){} }
 function normEntry(k, e){
   if(!/^\d{4}-\d{2}-\d{2}$/.test(k) || !e || typeof e!=="object") return null;
   const arr=v=>Array.isArray(v)? uniq(v.map(x=>String(x).trim())) : (typeof v==="string"? lines(v) : []);
@@ -484,7 +496,10 @@ const IDB = { db:null,
   del(k){ return new Promise((res,rej)=>{ const r=IDB.tx("readwrite").delete(k); r.onsuccess=()=>res(); r.onerror=()=>rej(r.error); }); }
 };
 function persist(kind,key,data){
+  const dk=docKey(kind,key);
+  S.meta[dk]=Date.now(); markOut(dk);
   if(kind==="photo"){
+    lsSave();
     if(!IDB.db){ toast("이 브라우저는 사진을 저장할 수 없어 화면에만 보입니다"); return Promise.resolve(); }
     return (data===null ? IDB.del(key) : IDB.put(key, data.src)).catch(()=>toast("사진 저장 공간이 부족합니다"));
   }
@@ -496,13 +511,16 @@ async function initStore(){
   try{ await IDB.open(); Object.assign(S.photos, await IDB.all()); }catch(e){ ok=false; }
   try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
   let test=true; try{ localStorage.setItem("bmc-t","1"); localStorage.removeItem("bmc-t"); }catch(e){ test=false; }
-  const pill=$("storePill"), b=$("banner");
-  if(!test){ pill.textContent="저장 불가"; pill.className="pill warn"; b.textContent="이 방식으로 연 파일은 브라우저가 저장을 막고 있습니다. 크롬·엣지 같은 브라우저로 파일을 열어 주세요."; b.style.display="block"; }
-  else { pill.textContent="이 기기에 저장"; pill.className="pill"; backupReminder(); }
+  const b=$("banner");
+  localOK=test; updPill();
+  if(!test){ b.textContent="이 방식으로 연 화면은 브라우저가 저장을 막고 있습니다. 크롬·사파리 같은 브라우저로 열어 주세요."; b.style.display="block"; }
+  else backupReminder();
   draft=null; renderAll();
+  if(online()) syncNow();
 }
 function backupReminder(){
   const b=$("banner"); const n=Object.keys(S.entries).length;
+  if(online() && !syncErrMsg){ b.style.display="none"; return; }
   if(!n){ b.style.display="none"; return; }
   const last=S.lastBackup; const days = last ? Math.floor((parse(today())-parse(last))/86400000) : null;
   if(days===null || days>=7){
@@ -510,6 +528,150 @@ function backupReminder(){
     b.style.display="block";
   } else b.style.display="none";
 }
+
+/* ---------- 온라인 저장 (전용 구글 계정) ---------- */
+const SYNC_LS="bmc-sync-v1", OUT_LS="bmc-outbox-v1";
+let SYNC={url:"", pin:"", lastOk:0}, OUTBOX={}, syncBusy=false, flushTimer=null, syncErrMsg="", syncStage="", localOK=false;
+try{ Object.assign(SYNC, JSON.parse(localStorage.getItem(SYNC_LS)||"{}")); OUTBOX=JSON.parse(localStorage.getItem(OUT_LS)||"{}")||{}; }catch(e){}
+const online=()=>!!(SYNC.url && SYNC.pin);
+function saveSyncState(){ try{ localStorage.setItem(SYNC_LS, JSON.stringify(SYNC)); localStorage.setItem(OUT_LS, JSON.stringify(OUTBOX)); }catch(e){} }
+function docKey(kind,key){ return kind==="settings" ? "settings" : ({entry:"d-",week:"w-",month:"m-",year:"y-",photo:"p-"}[kind]||"x-")+key; }
+function markOut(dk){
+  if(!online()) return;
+  OUTBOX[dk]=S.meta[dk]||Date.now(); saveSyncState(); updPill();
+  clearTimeout(flushTimer); flushTimer=setTimeout(flush,1500);
+}
+async function api(body){
+  const ctl = typeof AbortController!=="undefined" ? new AbortController() : null;
+  const to = ctl ? setTimeout(()=>ctl.abort(), 90000) : null;
+  try{
+    const r = await fetch(SYNC.url, {method:"POST", headers:{"Content-Type":"text/plain;charset=utf-8"}, body:JSON.stringify(Object.assign({pin:SYNC.pin}, body)), redirect:"follow", signal: ctl?ctl.signal:undefined});
+    let j; try{ j = await r.json(); }catch(e){ throw new Error("bad_response"); }
+    if(!j || !j.ok) throw new Error((j&&j.err)||"server");
+    return j;
+  } finally { if(to) clearTimeout(to); }
+}
+function errText(e){
+  const m=String(e&&e.message||e);
+  if(m==="pin") return "PIN이 맞지 않습니다.";
+  if(m==="pin_not_set") return "서버 코드의 PIN을 먼저 바꿔 주세요(Code.gs 맨 위).";
+  if(m.startsWith("too_large")) return "한 기록의 내용이 너무 깁니다. 일부를 줄여 주세요.";
+  if(m==="bad_response") return "서버 주소가 맞는지, 웹 앱 '액세스 권한: 모든 사용자'로 배포했는지 확인해 주세요.";
+  return "서버에 연결하지 못했습니다. 인터넷 연결과 서버 주소를 확인해 주세요.";
+}
+function docValue(dk){
+  if(dk==="settings") return S.settings;
+  const p=dk.slice(0,2), k=dk.slice(2);
+  return p==="d-" ? (S.entries[k]||null) : p==="w-" ? (S.weeks[k]||null) : p==="m-" ? (S.months[k]||null) : p==="y-" ? (S.years[k]||null) : null;
+}
+function applyRemote(dk, v){
+  if(dk==="settings"){ if(v) S.settings=Object.assign({}, S.settings, v); return; }
+  const p=dk.slice(0,2), k=dk.slice(2);
+  const tgt = p==="d-" ? S.entries : p==="w-" ? S.weeks : p==="m-" ? S.months : p==="y-" ? S.years : null;
+  if(!tgt) return;
+  if(v==null) delete tgt[k]; else tgt[k] = p==="d-" ? (normEntry(k,v)||v) : v;
+}
+function updPill(){
+  const pill=$("storePill"); if(!pill) return;
+  const n=Object.keys(OUTBOX).length;
+  if(!online()){
+    pill.textContent = localOK ? "이 기기에 저장" : "저장 불가"; pill.className = localOK ? "pill" : "pill warn";
+  } else if(syncStage){ pill.textContent=syncStage; pill.className="pill";
+  } else if(syncErrMsg){ pill.textContent="온라인 연결 오류"+(n?" · 대기 "+n+"건":""); pill.className="pill warn";
+  } else if(n){ pill.textContent="올릴 자료 "+n+"건"; pill.className="pill warn";
+  } else { pill.textContent="온라인 저장됨"; pill.className="pill"; }
+  const ol=$("oLast"); if(ol) ol.textContent = !online() ? "" : syncErrMsg ? "⚠ "+syncErrMsg : (SYNC.lastOk ? "마지막 동기화: "+new Date(SYNC.lastOk).toLocaleString("ko-KR") : "");
+}
+async function flush(){
+  if(!online() || syncBusy) return;
+  const keys=Object.keys(OUTBOX); if(!keys.length){ updPill(); return; }
+  syncBusy=true;
+  try{
+    const docKeys=keys.filter(k=>!k.startsWith("p-")), photoKeys=keys.filter(k=>k.startsWith("p-"));
+    for(let i=0;i<docKeys.length;i+=40){
+      const part=docKeys.slice(i,i+40), docs={}, sent={};
+      part.forEach(k=>{ sent[k]=OUTBOX[k]; docs[k]={v:docValue(k), t:S.meta[k]||Date.now()}; });
+      syncStage="올리는 중 "+Math.min(i+40,docKeys.length)+"/"+docKeys.length; updPill();
+      await api({op:"putMany", docs});
+      part.forEach(k=>{ if(OUTBOX[k]===sent[k]) delete OUTBOX[k]; }); saveSyncState();
+    }
+    for(let i=0;i<photoKeys.length;i++){
+      const k=photoKeys[i], d=k.slice(2), sentT=OUTBOX[k];
+      syncStage="사진 올리는 중 "+(i+1)+"/"+photoKeys.length; updPill();
+      await api({op:"putPhoto", key:d, data:S.photos[d]||null, t:S.meta[k]||Date.now()});
+      if(OUTBOX[k]===sentT) delete OUTBOX[k]; saveSyncState();
+    }
+    syncErrMsg=""; SYNC.lastOk=Date.now(); saveSyncState();
+  }catch(e){ syncErrMsg=errText(e); }
+  finally{
+    syncBusy=false; syncStage=""; updPill();
+    if(!syncErrMsg && Object.keys(OUTBOX).length){ clearTimeout(flushTimer); flushTimer=setTimeout(flush,1500); }
+  }
+}
+async function syncNow(){
+  if(!online() || syncBusy) return {ok:false};
+  syncBusy=true; syncStage="불러오는 중"; updPill();
+  let changed=false, draftHit=false, nDocs=0, nPhotos=0, ok=false;
+  try{
+    const r=await api({op:"list"}); const rdocs=r.docs||{}, rphotos=r.photos||{};
+    const local=new Set(["settings", ...Object.keys(S.entries).map(k=>"d-"+k), ...Object.keys(S.weeks).map(k=>"w-"+k),
+      ...Object.keys(S.months).map(k=>"m-"+k), ...Object.keys(S.years).map(k=>"y-"+k), ...Object.keys(S.meta).filter(k=>!k.startsWith("p-"))]);
+    new Set([...local, ...Object.keys(rdocs)]).forEach(dk=>{
+      const rd=rdocs[dk], lt=S.meta[dk]||0, rt=rd?rd.t:0;
+      if(rd && rt>lt){ applyRemote(dk, rd.v); S.meta[dk]=rt; delete OUTBOX[dk]; changed=true; if(draft && dk==="d-"+draft.date) draftHit=true; }
+      else if(lt>rt || (!rd && docValue(dk)!=null)){ if(!S.meta[dk]) S.meta[dk]=Date.now(); OUTBOX[dk]=S.meta[dk]; }
+    });
+    const need=[];
+    const lp=new Set([...Object.keys(S.photos).map(k=>"p-"+k), ...Object.keys(S.meta).filter(k=>k.startsWith("p-"))]);
+    new Set([...lp, ...Object.keys(rphotos).map(k=>"p-"+k)]).forEach(pk=>{
+      const d=pk.slice(2), rp=rphotos[d], lt=S.meta[pk]||0, rt=rp?rp.t:0;
+      if(rp && rt>lt){
+        if(rp.has) need.push(d);
+        else { if(S.photos[d]){ delete S.photos[d]; if(IDB.db) IDB.del(d).catch(()=>{}); changed=true; } S.meta[pk]=rt; }
+        delete OUTBOX[pk];
+      } else if(rp && rt===lt && rp.has && !S.photos[d]) need.push(d);
+      else if(lt>rt || (!rp && S.photos[d])){ if(!S.meta[pk]) S.meta[pk]=Date.now(); OUTBOX[pk]=S.meta[pk]; }
+    });
+    for(let i=0;i<need.length;i+=6){
+      syncStage="사진 내려받는 중 "+Math.min(i+6,need.length)+"/"+need.length; updPill();
+      const g=await api({op:"getPhotos", keys:need.slice(i,i+6)});
+      for(const d in (g.photos||{})){
+        S.photos[d]=g.photos[d]; S.meta["p-"+d]=rphotos[d].t; nPhotos++; changed=true;
+        if(IDB.db) await IDB.put(d, g.photos[d]).catch(()=>{});
+      }
+    }
+    nDocs=Object.keys(rdocs).length; syncErrMsg=""; SYNC.lastOk=Date.now(); ok=true;
+  }catch(e){ syncErrMsg=errText(e); }
+  finally{
+    syncBusy=false; syncStage=""; saveSyncState(); lsSave(); updPill();
+  }
+  if(changed){ if(draftHit) draft=null; renderAll(); }
+  if(ok) flush();
+  return {ok, nDocs, nPhotos};
+}
+document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && online() && Date.now()-(SYNC.lastOk||0)>30000) syncNow(); });
+window.addEventListener("online",()=>{ if(online()) syncNow(); });
+$("oConnect").addEventListener("click", async ()=>{
+  const url=$("oUrl").value.trim(), pin=$("oPin").value.trim();
+  if(!/^https:\/\/script\.google(usercontent)?\.com\//.test(url)){ $("oMsg").textContent="서버 주소는 https://script.google.com/macros/s/…/exec 형식이어야 합니다."; return; }
+  if(!pin){ $("oMsg").textContent="PIN을 입력해 주세요."; return; }
+  const prev=Object.assign({}, SYNC);
+  SYNC.url=url; SYNC.pin=pin; syncErrMsg=""; saveSyncState();
+  $("oMsg").textContent="연결하는 중…";
+  const r=await syncNow();
+  if(!r.ok){ const msg=syncErrMsg; SYNC=prev; saveSyncState(); syncErrMsg=""; updPill(); $("oMsg").textContent=msg+" (연결하지 않았습니다)"; return; }
+  renderSettings(); toast("온라인 저장에 연결했습니다");
+  $("oMsg").textContent="연결했습니다. 이 기기 자료와 서버 자료를 맞췄습니다"+(r.nPhotos?" (사진 "+r.nPhotos+"장 내려받음)":"")+". 올릴 자료가 있으면 자동으로 올라갑니다.";
+});
+$("oSync").addEventListener("click", async ()=>{ if(!online()){ $("oMsg").textContent="먼저 연결해 주세요."; return; } const r=await syncNow(); if(r.ok) toast("동기화했습니다"); });
+let offArmed=false;
+$("oOff").addEventListener("click",()=>{
+  if(!online()) return;
+  if(!offArmed){ offArmed=true; $("oOff").textContent="한 번 더 누르면 연결을 끊습니다"; setTimeout(()=>{offArmed=false;$("oOff").textContent="연결 끊기";},4000); return; }
+  offArmed=false; $("oOff").textContent="연결 끊기";
+  SYNC={url:"", pin:"", lastOk:0}; OUTBOX={}; saveSyncState(); syncErrMsg=""; updPill(); renderSettings();
+  $("oMsg").textContent="연결을 끊었습니다. 자료는 이 기기에 그대로 남아 있습니다.";
+});
 
 /* ---------- 계산 ---------- */
 const staffCount = e => (e.staff||[]).length + (Number(e.extra)||0);
@@ -1693,6 +1855,7 @@ function renderSettings(){
   $("sClass").value=s.className; $("sReporter").value=s.reporter; $("sGoal").value=s.goal;
   $("sSlogan").value=s.slogan; $("sPrograms").value=s.programs.join("\n"); $("sExisting").value=s.existing.join("\n"); $("sLeaders").value=(s.leaders||[]).join("\n");
   $("sShowNew").checked=!!s.showNewNames;
+  $("oUrl").value=SYNC.url||""; $("oPin").value=SYNC.pin||""; $("oOff").parentElement.classList.toggle("hidden", !online()); updPill();
 }
 $("sSave").addEventListener("click",()=>{
   const s=S.settings;
@@ -1770,7 +1933,7 @@ $("bFile").addEventListener("change", async ()=>{
 
 /* ---------- 전체 ---------- */
 function renderAll(){
-  if($("storePill").textContent==="이 기기에 저장") backupReminder();
+  if(localOK) backupReminder();
   $("appTitle").textContent = S.settings.className+" 보고 도우미";
   if(!draft){ $("dDate").value = $("dDate").value || today(); loadDraft($("dDate").value); }
   else renderDaily();
