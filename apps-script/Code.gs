@@ -6,7 +6,11 @@
  *  - 사진: 구글 드라이브 '브레인명상클래스_사진' 폴더
  *  - 사람이 보기 쉬운 일보고 표: '일보고' 탭 (자동으로 채워짐)
  *
- * ▼ 아래 PIN을 원하는 비밀번호로 바꾼 뒤 저장하세요. (보고자에게만 알려 주세요)
+ * ▼ 아래 PIN은 '관리자 PIN'입니다. 원하는 비밀번호로 바꾼 뒤 저장하세요. (관리자만 사용)
+ *
+ * 권한 나누기: 시트의 '권한' 탭(자동 생성)에서 바로 바꿀 수 있습니다. 코드를 다시 배포할 필요 없습니다.
+ *  - 보고자 PIN : 입력·수정 가능. 이달 보고자에게만 알려 주고, 보고자가 바뀌면 새 번호로 바꾸세요.
+ *  - 열람 PIN   : 보기만 가능(수정 불가). 모니터링하는 분께 알려 주세요.
  */
 const PIN = '여기에-비밀번호-입력';
 const FOLDER_NAME = '브레인명상클래스_사진';
@@ -19,12 +23,15 @@ function doPost(e) {
   let req;
   try { req = JSON.parse(e.postData.contents); } catch (err) { return out_({ ok: false, err: 'bad_request' }); }
   if (!PIN || PIN === '여기에-비밀번호-입력') return out_({ ok: false, err: 'pin_not_set' });
-  if (String(req.pin) !== String(PIN)) return out_({ ok: false, err: 'pin' });
+  const role = role_(req.pin);
+  if (!role) return out_({ ok: false, err: 'pin' });
+  const write = req.op === 'putMany' || req.op === 'putPhoto';
+  if (write && role === 'viewer') return out_({ ok: false, err: 'readonly' });
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
     switch (req.op) {
-      case 'list': return out_(list_());
+      case 'list': { const r = list_(); r.role = role; return out_(r); }
       case 'putMany': return out_(putMany_(req.docs || {}));
       case 'putPhoto': return out_(putPhoto_(String(req.key || ''), req.data || null, Number(req.t) || Date.now()));
       case 'getPhotos': return out_(getPhotos_(req.keys || []));
@@ -35,6 +42,34 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// PIN → 'admin' | 'writer' | 'viewer' | ''
+function role_(pin) {
+  pin = String(pin == null ? '' : pin).trim();
+  if (!pin) return '';
+  if (pin === String(PIN).trim()) return 'admin';
+  const v = permSheet_().getRange('B2:B3').getDisplayValues();
+  const rep = String(v[0][0]).trim(), view = String(v[1][0]).trim();
+  if (rep && pin === rep) return 'writer';
+  if (view && pin === view) return 'viewer';
+  return '';
+}
+
+function permSheet_() {
+  const ss = SpreadsheetApp.getActive();
+  let sh = ss.getSheetByName('권한');
+  if (!sh) {
+    sh = ss.insertSheet('권한');
+    sh.getRange('B2:B3').setNumberFormat('@');
+    sh.getRange(1, 1, 3, 3).setValues([
+      ['구분', 'PIN', '설명'],
+      ['보고자 PIN', '', '입력·수정 가능. 이달 보고자에게만 알려 주세요. 보고자가 바뀌면 새 번호로 바꾸세요.'],
+      ['열람 PIN', '', '보기만 가능(수정 불가). 모니터링하는 분께 알려 주세요.']
+    ]);
+    sh.setFrozenRows(1); sh.setColumnWidth(3, 520);
+  }
+  return sh;
 }
 
 function out_(o) {
